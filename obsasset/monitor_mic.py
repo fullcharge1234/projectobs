@@ -409,7 +409,7 @@ def show_popup():
     popup_window = window
 
     window.title("OBS - MICROPHONE ALERT")
-    window.geometry("900x750")
+    window.geometry("900x900")
     window.resizable(False, False)
     window.attributes("-topmost", True)
 
