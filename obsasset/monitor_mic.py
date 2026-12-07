@@ -14,16 +14,16 @@ import gc
 
 OBS_HOST = "localhost"
 OBS_PORT = 4455
-OBS_PASSWORD = "eIvf0erMSlZwoCxB"
+OBS_PASSWORD = "masukan password websocket kalian" #cek password websocket kalian
 
 # Nama input microphone di OBS
-MIC_NAME = "mic"
+MIC_NAME = "masukan nama mic kalian" #cek mic kalian di obs kalian namain apa
 
 # Lokasi GIF peringatan
-GIF_PATH = r"C:\Users\Thinkpad\Desktop\arjun_video.gif"
+GIF_PATH = r"C:\Users\Thinkpad\Desktop\arjun_video.gif" #masukan path gif kalian
 
 # Pengaturan deteksi microphone
-TIMEOUT = 3
+TIMEOUT = 10
 AUDIO_THRESHOLD = 0.01
 RECOVERY_CONFIRM = 0.5
 
@@ -409,7 +409,7 @@ def show_popup():
     popup_window = window
 
     window.title("OBS - MICROPHONE ALERT")
-    window.geometry("600x750")
+    window.geometry("900x750")
     window.resizable(False, False)
     window.attributes("-topmost", True)
 
@@ -422,23 +422,23 @@ def show_popup():
     ).pack(pady=(15, 5))
 
     # PESAN UTAMA
-    # tk.Label(
-    #     window,
-    #     text="MICROPHONE TIDAK TERDETEKSI!",
-    #     font=("Arial", 16, "bold")
-    # ).pack(pady=5)
+    tk.Label(
+        window,
+        text="MICROPHONE TIDAK TERDETEKSI!",
+        font=("Arial", 16, "bold")
+    ).pack(pady=5)
 
-    # tk.Label(
-    #     window,
-    #     text="Tidak ada aktivitas suara selama 10 detik.",
-    #     font=("Arial", 11)
-    # ).pack(pady=5)
+    tk.Label(
+        window,
+        text="Tidak ada aktivitas suara selama 10 detik.",
+        font=("Arial", 11)
+    ).pack(pady=5)
 
-    # tk.Label(
-    #     window,
-    #     text="Silakan periksa microphone OBS!",
-    #     font=("Arial", 12)
-    # ).pack(pady=5)
+    tk.Label(
+        window,
+        text="Silakan periksa microphone OBS!",
+        font=("Arial", 12)
+    ).pack(pady=5)
 
     # AREA VIDEO GIF
     video_frame = tk.Frame(
@@ -456,8 +456,8 @@ def show_popup():
     video_label = tk.Label(
         video_frame,
         bg="black",
-        width=500,
-        height=500
+        width=340,
+        height=600
     )
 
     video_label.pack()
