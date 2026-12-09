@@ -14,27 +14,32 @@ import gc
 
 OBS_HOST = "localhost"
 OBS_PORT = 4455
-OBS_PASSWORD = "masukan password websocket kalian" #cek password websocket kalian
+OBS_PASSWORD = "6FYpIJwpAhVAjtDL" #sesuaikan dengan password websocket kalian
 
 # Nama input microphone di OBS
-MIC_NAME = "masukan nama mic kalian" #cek mic kalian di obs kalian namain apa
+MIC_NAME = "mic" #sesuaikan dengan nama mic kalian
 
 # Lokasi GIF peringatan
-GIF_PATH = r"C:\Users\Thinkpad\Desktop\arjun_video.gif" #masukan path gif kalian
+GIF_PATH = r"C:\Users\beage\Desktop\peringatan.gif" sesuaikan dengan path gif kalian
 
-# Pengaturan deteksi microphone
-TIMEOUT = 10
+# Pengaturan deteksi audio
+TIMEOUT = 20
 AUDIO_THRESHOLD = 0.01
 RECOVERY_CONFIRM = 0.5
 
-# Jeda kemunculan popup setelah disilang
-REAPPEAR_INTERVAL = 2.0
+# Pengaturan deteksi mute OBS
+MUTE_TIMEOUT = 2.0
+
+# Jeda kemunculan popup
+REAPPEAR_INTERVAL = 3.0
+MUTE_REAPPEAR_INTERVAL = 5.0
 
 # Interval pemeriksaan monitoring
 CHECK_INTERVAL = 0.1
 
-# Kecepatan animasi GIF (milidetik)
+# Kecepatan animasi GIF
 FRAME_DELAY_MS = 100
+
 
 # ==================================================
 # 2. STATUS SISTEM
@@ -43,13 +48,25 @@ FRAME_DELAY_MS = 100
 last_audio_time = time.monotonic()
 stable_since = None
 
+# Status mute OBS
+mute_active = False
+mute_since = None
+
+# Status peringatan
 alert_active = False
+alert_reason = None
+
 popup_visible = False
 next_popup_time = 0
 
 root = None
 popup_window = None
 gif_label = None
+
+popup_title_label = None
+popup_message_label = None
+popup_detail_label = None
+
 event_client = None
 
 gif_frame_count = 0
@@ -150,7 +167,60 @@ def on_input_volume_meters(data):
 
 
 # ==================================================
-# 5. MEMBACA JUMLAH FRAME GIF
+# 5. MEMBACA STATUS MUTE OBS
+# ==================================================
+
+def on_input_mute_state_changed(data):
+
+    global mute_active
+    global mute_since
+    global last_audio_time
+    global stable_since
+
+    try:
+
+        input_name = get_value(
+            data,
+            "input_name",
+            get_value(data, "inputName", "")
+        )
+
+        if str(input_name).casefold() != MIC_NAME.casefold():
+            return
+
+        muted = get_value(
+            data,
+            "input_muted",
+            get_value(data, "inputMuted", False)
+        )
+
+        now = time.monotonic()
+
+        with lock:
+
+            mute_active = bool(muted)
+
+            if mute_active:
+                mute_since = now
+            else:
+                mute_since = None
+
+            last_audio_time = now
+            stable_since = None
+
+        if muted:
+            print("\nMICROPHONE DI-MUTE - MULAI HITUNG 2 DETIK")
+
+        else:
+            print("\nMICROPHONE DI-UNMUTE")
+
+    except Exception as error:
+
+        print("ERROR MEMBACA STATUS MUTE:", error)
+
+
+# ==================================================
+# 6. MEMBACA JUMLAH FRAME GIF
 # TANPA MEMUAT SELURUH FRAME KE RAM
 # ==================================================
 
@@ -192,7 +262,10 @@ def count_gif_frames(path):
     # Global Color Table
     if packed & 0x80:
 
-        color_table_size = 3 * (2 ** ((packed & 0x07) + 1))
+        color_table_size = 3 * (
+            2 ** ((packed & 0x07) + 1)
+        )
+
         position += color_table_size
 
     frame_count = 0
@@ -209,6 +282,7 @@ def count_gif_frames(path):
         elif block_type == 0x21:
 
             position += 2
+
             position = skip_gif_sub_blocks(
                 data, position
             )
@@ -252,7 +326,7 @@ def count_gif_frames(path):
 
 
 # ==================================================
-# 6. MEMUAT GIF SECARA OPTIMAL
+# 7. MEMUAT GIF
 # ==================================================
 
 def load_gif():
@@ -284,7 +358,6 @@ def load_gif():
         print("GIF BERHASIL DIPERIKSA!")
         print("Jumlah frame:", gif_frame_count)
         print("Mode pemuatan: SATU FRAME BERGANTIAN")
-        print("Tidak memuat seluruh frame ke RAM.")
 
         return True
 
@@ -296,7 +369,7 @@ def load_gif():
 
 
 # ==================================================
-# 7. MEMUAT SATU FRAME GIF
+# 8. MEMUAT SATU FRAME GIF
 # ==================================================
 
 def get_gif_frame(index):
@@ -312,16 +385,13 @@ def get_gif_frame(index):
 
     except tk.TclError as error:
 
-        print(
-            f"ERROR MEMUAT FRAME {index}:",
-            error
-        )
+        print(f"ERROR MEMUAT FRAME {index}:", error)
 
         return None
 
 
 # ==================================================
-# 8. ANIMASI GIF DI DALAM POPUP
+# 9. ANIMASI GIF
 # ==================================================
 
 def animate_gif(index=0, window=None, label=None):
@@ -345,27 +415,21 @@ def animate_gif(index=0, window=None, label=None):
         if not active:
             return
 
-        # Kembali ke frame pertama
         if index >= gif_frame_count:
             index = 0
 
-        # Memuat hanya satu frame
         frame = get_gif_frame(index)
 
         if frame is None:
             return
 
-        # Menampilkan frame
         label.configure(image=frame)
-
-        # Menyimpan referensi frame aktif saja
         label.image = frame
 
         current_gif_index = index
 
         next_index = index + 1
 
-        # Menjadwalkan frame berikutnya
         window.after(
             FRAME_DELAY_MS,
             lambda: animate_gif(
@@ -380,7 +444,62 @@ def animate_gif(index=0, window=None, label=None):
 
 
 # ==================================================
-# 9. SHOW POPUP + VIDEO GIF
+# 10. MENGATUR PESAN POPUP
+# ==================================================
+
+def update_popup_text():
+
+    global popup_title_label
+    global popup_message_label
+    global popup_detail_label
+
+    if popup_window is None:
+        return
+
+    try:
+
+        if not popup_window.winfo_exists():
+            return
+
+        with lock:
+            reason = alert_reason
+
+        if reason == "mute":
+
+            popup_title_label.configure(
+                text="MICROPHONE DI-MUTE!",
+                fg="red"
+            )
+
+            popup_message_label.configure(
+                text="MICROPHONE SEDANG DI-MUTE DI OBS!"
+            )
+
+            popup_detail_label.configure(
+                text="Silakan tekan tombol mute di OBS untuk mengaktifkan mic."
+            )
+
+        else:
+
+            popup_title_label.configure(
+                text="PERINGATAN!",
+                fg="red"
+            )
+
+            popup_message_label.configure(
+                text="MICROPHONE TIDAK TERDETEKSI!"
+            )
+
+            popup_detail_label.configure(
+                text=f"Tidak ada aktivitas suara selama {TIMEOUT} detik. Periksa microphone OBS!"
+            )
+
+    except tk.TclError:
+        pass
+
+
+# ==================================================
+# 11. SHOW POPUP + GIF
 # ==================================================
 
 def show_popup():
@@ -388,6 +507,11 @@ def show_popup():
     global popup_window
     global popup_visible
     global current_gif_index
+    global gif_label
+
+    global popup_title_label
+    global popup_message_label
+    global popup_detail_label
 
     with lock:
 
@@ -399,6 +523,7 @@ def show_popup():
         try:
 
             if popup_window.winfo_exists():
+                update_popup_text()
                 return
 
         except tk.TclError:
@@ -414,33 +539,37 @@ def show_popup():
     window.attributes("-topmost", True)
 
     # JUDUL
-    tk.Label(
+    popup_title_label = tk.Label(
         window,
-        text="⚠️ PERINGATAN!",
+        text="PERINGATAN!",
         font=("Arial", 40, "bold"),
         fg="red"
-    ).pack(pady=(15, 5))
+    )
+
+    popup_title_label.pack(pady=(15, 5))
 
     # PESAN UTAMA
-    tk.Label(
+    popup_message_label = tk.Label(
         window,
-        text="MICROPHONE TIDAK TERDETEKSI!",
+        text="",
         font=("Arial", 16, "bold")
-    ).pack(pady=5)
+    )
 
-    tk.Label(
+    popup_message_label.pack(pady=5)
+
+    # PESAN DETAIL
+    popup_detail_label = tk.Label(
         window,
-        text="Tidak ada aktivitas suara selama 10 detik.",
-        font=("Arial", 11)
-    ).pack(pady=5)
+        text="",
+        font=("Arial", 11),
+        wraplength=800
+    )
 
-    tk.Label(
-        window,
-        text="Silakan periksa microphone OBS!",
-        font=("Arial", 12)
-    ).pack(pady=5)
+    popup_detail_label.pack(pady=5)
 
-    # AREA VIDEO GIF
+    update_popup_text()
+
+    # AREA GIF
     video_frame = tk.Frame(
         window,
         bg="black",
@@ -462,7 +591,8 @@ def show_popup():
 
     video_label.pack()
 
-    # MEMULAI GIF DARI FRAME PERTAMA
+    gif_label = video_label
+
     current_gif_index = 0
 
     if gif_frame_count > 0:
@@ -480,7 +610,7 @@ def show_popup():
             fg="white"
         )
 
-    # FUNGSI MENUTUP POPUP
+    # MENUTUP POPUP
     def close_popup():
 
         global popup_window
@@ -491,13 +621,20 @@ def show_popup():
 
             popup_visible = False
 
+            if alert_reason == "mute":
+                interval = MUTE_REAPPEAR_INTERVAL
+            else:
+                interval = REAPPEAR_INTERVAL
+
             next_popup_time = (
-                time.monotonic() + REAPPEAR_INTERVAL
+                time.monotonic() + interval
             )
 
         try:
+
             video_label.configure(image="")
             video_label.image = None
+
             window.destroy()
 
         except tk.TclError:
@@ -506,7 +643,7 @@ def show_popup():
         popup_window = None
 
         print(
-            "POP-UP DITUTUP - MONITORING TETAP BERJALAN"
+            f"POPUP DITUTUP - MUNCUL KEMBALI DALAM {interval} DETIK JIKA MASALAH BELUM SELESAI"
         )
 
     tk.Button(
@@ -525,29 +662,34 @@ def show_popup():
     # ALARM
     def alarm():
 
-        if not window.winfo_exists():
+        try:
+
+            if not window.winfo_exists():
+                return
+
+            with lock:
+                active = alert_active
+
+            if active:
+
+                winsound.MessageBeep(
+                    winsound.MB_ICONEXCLAMATION
+                )
+
+                window.after(1500, alarm)
+
+        except tk.TclError:
             return
-
-        with lock:
-            active = alert_active
-
-        if active:
-
-            winsound.MessageBeep(
-                winsound.MB_ICONEXCLAMATION
-            )
-
-            window.after(1500, alarm)
 
     alarm()
 
     window.focus_force()
 
-    print("POP-UP PERINGATAN DITAMPILKAN")
+    print("POPUP PERINGATAN DITAMPILKAN")
 
 
 # ==================================================
-# 10. AUTO CLOSE KETIKA MIC PULIH
+# 12. AUTO CLOSE KETIKA MASALAH PULIH
 # ==================================================
 
 def recover_alert():
@@ -555,7 +697,7 @@ def recover_alert():
     global popup_window
     global popup_visible
 
-    print("\nMICROPHONE KEMBALI AKTIF")
+    print("\nMICROPHONE KEMBALI NORMAL")
     print("MASALAH MIC SELESAI - ALERT DITUTUP")
 
     if popup_window is not None:
@@ -577,15 +719,15 @@ def recover_alert():
 
 
 # ==================================================
-# 11. MONITORING MICROPHONE
+# 13. MONITORING MICROPHONE DAN MUTE
 # ==================================================
 
 def monitor_microphone():
 
     global alert_active
+    global alert_reason
     global popup_visible
     global next_popup_time
-    global stable_since
 
     while not stop_event.is_set():
 
@@ -594,35 +736,83 @@ def monitor_microphone():
 
         with lock:
 
-            # MIC NORMAL KEMBALI STABIL 1 DETIK
-            if (
-                alert_active
-                and stable_since is not None
-                and now - stable_since >= RECOVERY_CONFIRM
-            ):
+            desired_reason = None
+
+            # PRIORITAS PERTAMA: MUTE OBS
+            if mute_active:
+
+                if (
+                    mute_since is not None
+                    and now - mute_since >= MUTE_TIMEOUT
+                ):
+
+                    desired_reason = "mute"
+
+            # JIKA TIDAK MUTE, PERIKSA AUDIO
+            else:
+
+                if (
+                    alert_active
+                    and alert_reason == "no_audio"
+                ):
+
+                    if (
+                        stable_since is not None
+                        and now - stable_since >= RECOVERY_CONFIRM
+                    ):
+
+                        desired_reason = None
+
+                    else:
+
+                        desired_reason = "no_audio"
+
+                elif now - last_audio_time >= TIMEOUT:
+
+                    desired_reason = "no_audio"
+
+            # ALERT SELESAI
+            if desired_reason is None and alert_active:
 
                 alert_active = False
+                alert_reason = None
                 popup_visible = False
-                stable_since = None
 
                 action = "recover"
 
-            # MIC MATI SELAMA 10 DETIK
-            elif (
-                not alert_active
-                and now - last_audio_time >= TIMEOUT
-            ):
+            # ALERT BARU
+            elif desired_reason is not None and not alert_active:
 
                 alert_active = True
+                alert_reason = desired_reason
                 popup_visible = True
 
-                next_popup_time = (
-                    now + REAPPEAR_INTERVAL
-                )
+                if desired_reason == "mute":
+                    interval = MUTE_REAPPEAR_INTERVAL
+                else:
+                    interval = REAPPEAR_INTERVAL
+
+                next_popup_time = now + interval
 
                 action = "new_alert"
 
-            # POPUP MUNCUL LAGI SETELAH DISILANG
+            # JENIS ALERT BERUBAH
+            elif (
+                desired_reason is not None
+                and alert_active
+                and desired_reason != alert_reason
+            ):
+
+                alert_reason = desired_reason
+
+                if desired_reason == "mute":
+                    next_popup_time = now + MUTE_REAPPEAR_INTERVAL
+                else:
+                    next_popup_time = now + REAPPEAR_INTERVAL
+
+                action = "update"
+
+            # POPUP MUNCUL KEMBALI
             elif (
                 alert_active
                 and not popup_visible
@@ -631,21 +821,21 @@ def monitor_microphone():
 
                 popup_visible = True
 
-                next_popup_time = (
-                    now + REAPPEAR_INTERVAL
-                )
+                if alert_reason == "mute":
+                    next_popup_time = now + MUTE_REAPPEAR_INTERVAL
+                else:
+                    next_popup_time = now + REAPPEAR_INTERVAL
 
                 action = "reopen"
 
         if action is not None:
-
             ui_queue.put(action)
 
         stop_event.wait(CHECK_INTERVAL)
 
 
 # ==================================================
-# 12. PROSES ANTRIAN GUI
+# 14. PROSES ANTRIAN GUI
 # ==================================================
 
 def process_ui_queue():
@@ -663,19 +853,21 @@ def process_ui_queue():
 
             if action == "new_alert":
 
-                print(
-                    "\nMIC TIDAK AKTIF - PERINGATAN MUNCUL"
-                )
+                print("\nPERINGATAN MICROPHONE AKTIF")
 
                 show_popup()
 
             elif action == "reopen":
 
-                print(
-                    "\nMIC MASIH BERMASALAH - POPUP MUNCUL KEMBALI"
-                )
+                print("\nPOPUP MUNCUL KEMBALI")
 
                 show_popup()
+
+            elif action == "update":
+
+                print("\nSTATUS PERINGATAN BERUBAH")
+
+                update_popup_text()
 
             elif action == "recover":
 
@@ -690,7 +882,7 @@ def process_ui_queue():
 
 
 # ==================================================
-# 13. CTRL + C HANDLER
+# 15. CTRL + C HANDLER
 # ==================================================
 
 def handle_sigint(signum, frame):
@@ -699,7 +891,7 @@ def handle_sigint(signum, frame):
 
 
 # ==================================================
-# 14. SHUTDOWN PROGRAM
+# 16. SHUTDOWN PROGRAM
 # ==================================================
 
 def shutdown_program():
@@ -720,7 +912,6 @@ def shutdown_program():
 
     stop_event.set()
 
-    # TUTUP POPUP
     if popup_window is not None:
 
         try:
@@ -731,7 +922,6 @@ def shutdown_program():
 
         popup_window = None
 
-    # PUTUS KONEKSI OBS
     if event_client is not None:
 
         try:
@@ -746,7 +936,7 @@ def shutdown_program():
 
         event_client = None
 
-    print("POP-UP DITUTUP")
+    print("POPUP DITUTUP")
     print("ANIMASI GIF DIHENTIKAN")
     print("MONITORING DIHENTIKAN")
     print("PROGRAM BERHASIL DIHENTIKAN")
@@ -755,36 +945,103 @@ def shutdown_program():
 
 
 # ==================================================
-# 15. KONEKSI OBS
+# 17. KONEKSI OBS
 # ==================================================
 
 def connect_obs():
 
     global event_client
+    global mute_active
+    global mute_since
+    global last_audio_time
+
+    request_client = None
 
     try:
 
         print("\nMENGHUBUNGKAN KE OBS...")
 
+        # MEMBACA STATUS MUTE SAAT PROGRAM DIMULAI
+        request_client = obs.ReqClient(
+            host=OBS_HOST,
+            port=OBS_PORT,
+            password=OBS_PASSWORD,
+            timeout=3
+        )
+
+        mute_response = request_client.get_input_mute(
+            MIC_NAME
+        )
+
+        initial_muted = bool(
+            get_value(
+                mute_response,
+                "input_muted",
+                get_value(mute_response, "inputMuted", False)
+            )
+        )
+
+        request_client.disconnect()
+        request_client = None
+
+        with lock:
+
+            mute_active = initial_muted
+
+            if initial_muted:
+                mute_since = time.monotonic()
+            else:
+                mute_since = None
+
+        print(
+            "STATUS MUTE AWAL:",
+            "MUTE" if mute_active else "TIDAK MUTE"
+        )
+
+        # KONEKSI EVENT OBS
         event_client = obs.EventClient(
             host=OBS_HOST,
             port=OBS_PORT,
             password=OBS_PASSWORD,
-            subs=obs.Subs.HIGH_VOLUME
+            subs=obs.Subs.ALL
         )
 
+        # EVENT AUDIO
         event_client.callback.register(
             on_input_volume_meters
         )
 
+        # EVENT MUTE
+        event_client.callback.register(
+            on_input_mute_state_changed
+        )
+
         print("OBS BERHASIL TERHUBUNG!")
         print("MICROPHONE:", MIC_NAME)
+        print("MONITOR AUDIO: AKTIF")
+        print("MONITOR MUTE OBS: AKTIF")
+
+        last_audio_time = time.monotonic()
 
         return True
 
     except Exception as error:
 
-        print("KONEKSI OBS GAGAL:", error)
+        print("\nKONEKSI OBS GAGAL:", error)
+
+        if request_client is not None:
+
+            try:
+                request_client.disconnect()
+            except Exception:
+                pass
+
+        if event_client is not None:
+
+            try:
+                event_client.disconnect()
+            except Exception:
+                pass
 
         event_client = None
 
@@ -792,7 +1049,7 @@ def connect_obs():
 
 
 # ==================================================
-# 16. PROGRAM UTAMA
+# 18. PROGRAM UTAMA
 # ==================================================
 
 def main():
@@ -809,20 +1066,22 @@ def main():
     print("========================================")
 
     print("Microphone       :", MIC_NAME)
-    print("Timeout          :", TIMEOUT, "detik")
+    print("Audio Timeout    :", TIMEOUT, "detik")
     print("Audio Threshold  :", AUDIO_THRESHOLD)
+    print("Mute Timeout     :", MUTE_TIMEOUT, "detik")
+    print("Mute Reappear    :", MUTE_REAPPEAR_INTERVAL, "detik")
+    print("Audio Reappear   :", REAPPEAR_INTERVAL, "detik")
     print("Recovery         :", RECOVERY_CONFIRM, "detik")
-    print("Popup Reappear   :", REAPPEAR_INTERVAL, "detik")
 
     # MEMBUAT TKINTER
     root = tk.Tk()
     root.withdraw()
 
-    # MEMUAT DAN MEMERIKSA GIF
+    # MEMERIKSA GIF
     if not load_gif():
 
         print("PERINGATAN: GIF TIDAK BERHASIL DIMUAT.")
-        print("Program tidak dilanjutkan.")
+        print("PROGRAM TIDAK DILANJUTKAN.")
 
         root.destroy()
         return
@@ -847,6 +1106,9 @@ def main():
     print("\n----------------------------------------")
     print("MONITORING AKTIF")
     print("Menunggu aktivitas microphone...")
+    print("Deteksi mute OBS aktif.")
+    print("Mute 2 detik = popup muncul.")
+    print("Mute belum di-unmute = popup ulang 5 detik.")
     print("Tekan CTRL+C pada CMD untuk berhenti")
     print("----------------------------------------")
 
@@ -872,10 +1134,10 @@ def main():
 
 
 # ==================================================
-# 17. JALANKAN PROGRAM
+# 19. JALANKAN PROGRAM
 # ==================================================
 
-if __name__ == "__main__":
+if __name__== "__main__":
 
     try:
 
